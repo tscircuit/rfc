@@ -436,6 +436,9 @@ The block also reports its final recording duration.
 
 Downstream tools can derive measurements from these waveform records or
 exported CSV; this API adds no measurement elements.
+[`<simulation.measurement>`](./2026-12-12-pcb-transient-channel-measurements.md)
+computes them with a user function beside the simulation, without changing
+its waveforms.
 
 ## Circuit JSON
 
