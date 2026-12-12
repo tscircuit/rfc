@@ -247,9 +247,21 @@ reading of `NA` in IBIS. Copper does not depend on the corner, so an
 implementation may reuse one extraction for blocks that differ only in
 corner.
 
-Example: on an eight-layer DDR3-1066 board, the worst read lane has about
-70 ps of setup left at `typ` after the DRAM's own output timing. Whether that
-survives slow silicon is the question `typ` alone cannot answer.
+Example: one byte lane of an eight-layer DDR3-1066 board, read at all three
+corners and measured at the controller's die. The supply is 1.425 V, 1.5 V
+and 1.575 V, and the thresholds move with it:
+
+| Corner | Eye beyond the 175 mV threshold | Setup (needs 150 ps) | Hold (needs 225 ps) | Strobe crossing (limit ±150 mV) |
+| --- | --- | --- | --- | --- |
+| `typical` | 153 mV | 222 ps | 424 ps | −99 to +99 mV |
+| `minimum` | 140 mV | 237 ps | 422 ps | −102 to +69 mV |
+| `maximum` | 122 mV | 175 ps | 415 ps | −51 to +180 mV |
+
+The typical run passes. The maximum corner, with the fastest buffers, takes
+47 ps of setup and moves the strobe crossing 30 mV past its limit, which a
+typical-only run does not show.
+
+![Read eyes of two data lanes at the minimum, typical and maximum IBIS corners](../assets/2026-11-08-pcb-transient-channel-simulation/ibis-corner/ibis-corner-read-eyes.png)
 
 ### Recording time
 
