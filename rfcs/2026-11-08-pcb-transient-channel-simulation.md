@@ -215,8 +215,7 @@ One block is one SI test: one coupled set of signals and one simulation run.
 | `bitRate` | `string \| number` | required | Default bit rate for signals. A number is in bit/s. |
 | `duration` | `string \| number` | see below | Simulated time. A number is in seconds. |
 | `allowUnroutedTraces` | `boolean` | `false` | Allows ideal connections for unrouted path segments. Otherwise every segment must be routed. |
-| `useMinimumIbisCorner` | `boolean` | `false` | Uses every buffer's IBIS minimum (`min`) column, usually slow and weak. See [IBIS corner](#ibis-corner). |
-| `useMaximumIbisCorner` | `boolean` | `false` | Uses every buffer's IBIS maximum (`max`) column, usually fast and strong. Cannot be combined with `useMinimumIbisCorner`. |
+| `ibisCorner` | `"typical" \| "minimum" \| "maximum"` | `"typical"` | Which IBIS column every buffer uses. See [IBIS corner](#ibis-corner). |
 
 ### IBIS corner
 
@@ -227,19 +226,18 @@ low supply and the `max` column the fast, strong silicon at high supply. A
 link that passes at `typ` can still fail on slow parts with low supply, or
 ring too much on fast parts, so sign-off runs all three.
 
-A block uses one column for every buffer. With neither prop set it uses
-`typ`. `useMinimumIbisCorner` selects `min` and `useMaximumIbisCorner`
-selects `max`; setting both is an error. The corner is a test choice, so the
-same board is run at all three corners with three blocks:
+A block uses one column for every buffer: `ibisCorner="typical"` uses `typ`,
+`"minimum"` uses `min` and `"maximum"` uses `max`. The corner is a test
+choice, so the same board is run at all three corners with three blocks:
 
 ```tsx
 <simulation.pcbtransientchannelsimulation name="WRITE_TYP" bitRate="1066Mbps">
   {/* channels */}
 </simulation.pcbtransientchannelsimulation>
-<simulation.pcbtransientchannelsimulation name="WRITE_SLOW" bitRate="1066Mbps" useMinimumIbisCorner>
+<simulation.pcbtransientchannelsimulation name="WRITE_SLOW" bitRate="1066Mbps" ibisCorner="minimum">
   {/* same channels */}
 </simulation.pcbtransientchannelsimulation>
-<simulation.pcbtransientchannelsimulation name="WRITE_FAST" bitRate="1066Mbps" useMaximumIbisCorner>
+<simulation.pcbtransientchannelsimulation name="WRITE_FAST" bitRate="1066Mbps" ibisCorner="maximum">
   {/* same channels */}
 </simulation.pcbtransientchannelsimulation>
 ```
@@ -441,8 +439,14 @@ Reference]`, `[Pulldown Reference]`, `[POWER Clamp Reference]` and `[GND Clamp
 Reference]` override the corresponding reference voltages when present.
 Absent low references are 0 V; absent high references use `[Voltage Range]`.
 For `LVC1G04_OUT_33`, the supply is 3.3 V at `typ`, 3.0 V at `min` and 3.6 V
-at `max`. Conflicting ideal voltages
-on a shared reference are an error. The examples need no voltage source.
+at `max`.
+
+Models from different vendors often agree at `typ` but not at `min` or `max`.
+On the DDR3 board below, the DRAM model gives its 1.5 V supply 1.425 V at
+`min` and the controller model gives the same net 1.35 V. A `<voltagesource>`
+on a shared reference sets it, and the models' own voltages for that net are
+then ignored. Without one, models that disagree on a shared reference are an
+error. The examples need no voltage source.
 
 ## Numerical settings are not API
 
@@ -488,8 +492,7 @@ interface SimulationSignalIntegrity {
   bit_rate_bps: number
   duration_s?: number
   allow_unrouted_traces: boolean
-  use_minimum_ibis_corner?: boolean
-  use_maximum_ibis_corner?: boolean
+  ibis_corner?: "typical" | "minimum" | "maximum"
 }
 
 interface SimulationSignal {
@@ -639,8 +642,7 @@ public Circuit JSON.
 | No stackup | `<simulation.pcbtransientchannelsimulation> needs a stackup: set fabricatorPreset or define one.` |
 | Unmodelled part on the path | `.D5 is on signal "DATA" and has no SPICE or IBIS model.` |
 | Placed model cannot be lowered | `.D5: placed SPICE model is unsupported; it cannot be discarded.` |
-| Conflicting ideal reference voltages | `.U1: shared reference VCC has incompatible IBIS voltages at the minimum corner.` |
-| Both corner props set | `Block "WRITE" sets useMinimumIbisCorner and useMaximumIbisCorner; choose one.` |
+| Models disagree on a shared reference and no `<voltagesource>` sets it | `Net VCC: .U1 needs 1.35 V and .U2 needs 1.425 V at the minimum IBIS corner; add a <voltagesource> to set it.` |
 | Two or more blocks and one has no `name` | `This board has 3 <simulation.pcbtransientchannelsimulation> blocks; give each a name.` |
 | `driverDisabled` without a disable state on every driver leg | `Signal "DATA": .TX > .Y model LVC1G04_OUT_33 has no disabled state.` |
 | Disabled victim has no unique idle voltage | `Signal "BUS": floating disabled victim has no undisturbed idle operating point.` |
@@ -793,9 +795,11 @@ They are updated separately.
   a bit pattern in the time domain. Almost no prop or output is shared, so
   they share selector-resolution code, not the element.
 
-- **A `corner` string (`"typical" | "minimum" | "maximum"`).** Rejected:
-  tscircuit options are booleans or open strings, and a three-value string is
-  an enum. With two booleans, absent means `typ`, the common case.
+- **Two booleans, `useMinimumIbisCorner` and `useMaximumIbisCorner`.**
+  Rejected: setting both is a state the API allows but cannot mean anything.
+  The corner is one of three fixed IBIS columns, not a status, and the
+  original version of this RFC already used `corner="typical"`; the `ibis`
+  prefix says which corner it is.
 - **A corner per IBIS model** (the old `modelValueCorner`). Rejected: mixing
   a slow driver with a fast receiver in one block is a different experiment
   from a corner run, and it can disagree across models that share a rail.
