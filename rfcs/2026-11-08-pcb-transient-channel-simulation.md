@@ -34,7 +34,7 @@ separate `modeling` file. The [Removed API](#removed-api) section lists the chan
 This is the target contract; the sibling implementation PRs still need the
 review fixes. See [Not implemented yet](#not-implemented-yet).
 
-Options follow tscircuit's no-enum convention: booleans or open strings.
+Options are booleans or open strings, except `ibisCorner`, which names one of the three fixed IBIS columns.
 IBIS values use the typical corner unless a block selects the minimum or
 maximum corner; die rails are ideal, package parasitics remain, and single-ended probes always use local chip ground.
 
