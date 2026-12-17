@@ -335,7 +335,11 @@ Build an electrical graph from routed segments, vias, physical junctions
 and component terminals. Source-trace record grouping does not define its
 shape. One three-terminal trace and equivalent split traces have the same
 topology. Multi-drop and branches are allowed by the contract, including
-shared driver nodes; branched routed graphs are not implemented yet.
+shared driver nodes. Branches are implemented when each branch is its own
+routed trace between two ports and the branches meet at a pad. A routed
+trace with more than two ends, a routed port-to-net trace and a junction
+partway along a trace are not implemented yet. Routed copper that closes a
+loop is an error.
 
 Use the placed SPICE model of any part on the path, including a passive with
 an explicit model. Preserve its terminals and subcircuit during lowering;
@@ -604,7 +608,8 @@ public Circuit JSON.
 | Disabled victim has no unique idle voltage | `Signal "BUS": floating disabled victim has no undisturbed idle operating point.` |
 | Invalid explicit duration | `duration must be finite and greater than zero.` |
 | Coupled `[Package Model]` | `.CPU: coupled [Package Model] not implemented yet; scalar fallback is forbidden.` |
-| Branched routed graph | `Signal "BUS": branched routed graphs are not implemented yet.` |
+| Routed trace that does not join exactly two ports | `Signal "BUS": a routed trace must join exactly two ports; route each branch as its own trace.` |
+| Routed copper loop | `Signal "BUS" from TX.Y: routed copper forms a loop.` |
 
 ## Removed API
 
@@ -716,7 +721,7 @@ shared with the CLI.
 | Feature | Current boundary |
 | --- | --- |
 | Coupled `[Package Model]` | error; blocks the AM335x DDR3 write example; scalar package R/L/C is supported |
-| Branched routed graphs, including routed multi-drop | error until graph extraction supports shared junctions, regardless of source-trace grouping |
+| Routed branches other than two-port traces that meet at a pad: traces with more than two ends, port-to-net traces, junctions partway along a trace | error until graph extraction supports these junctions |
 | Native DDR device validation | outside this waveform-only API; no DDR/JEDEC validation |
 
 The sibling PRs still need the waveform-only output, duration provenance,
