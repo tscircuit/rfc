@@ -7,64 +7,69 @@ locally and check the path from each possible entry.
 
 ## Example
 
-A USB-C receptacle can expose USB 2.0 data on A6/A7 and B6/B7. Both
-orientations must reach the same receiver. The two positive pads need a short
-PCB connection, as do the two negative pads. An unrelated test point on D+
-is still an extra terminal. See [TI's Type-C guide, figure 14](https://www.ti.com/lit/wp/slyy109b/slyy109b.pdf#page=12).
+A USB-C plug uses one USB 2.0 pair at a time. The receptacle exposes two
+positions, A6/A7 (DP1/DM1) and B6/B7 (DP2/DM2). Plug orientation selects the
+active position. Both must reach the same receiver.
+
+[USB Type-C specification, Table 3-5, note 2](https://www.usb.org/sites/default/files/USB%20Type-C%20Spec%20R2.0%20-%20August%202019.pdf#page=69)
+calls the local connection a **shorting trace** and recommends at most
+3.5 mm for this implementation. The prop names and pad-center measurement
+below are tscircuit proposals.
 
 ![Saved top-layer copper with the connector joins enlarged](../assets/2026-12-17-multipoint-differential-pairs/usb-c.svg)
 
-This is a saved-route connectivity example on C165948 with an SOIC-8 standing
-in for the receiver. It also exposes a skew failure described below. The
-dimensions in this RFC are test inputs, not USB design rules.
+The saved copper uses a C165948 receptacle and an SOIC-8 test endpoint.
+It passes connectivity and fails the skew check below.
 
 ## Proposed TSX
 
-Keep the board's existing wiring. Add one optional pair of contact tuples and
-a local length bound to `<differentialpair>`. Each row pairs the contacts that
-are active together. The same two receiver pin selectors work in either
-orientation.
+Read each **row** of `contactPairs` across to see which two contacts carry
+data together. Read each **column** down to see which contacts need a
+shorting trace. A6 connects to B6 and A7 connects to B7. Never short A6 to A7.
 
 ```tsx
-<trace from="J1.DP1" to="net.USB_DP" />
-<trace from="J1.DP2" to="net.USB_DP" />
-<trace from="U1.pin3" to="net.USB_DP" />
-<trace from="J1.DM1" to="net.USB_DM" />
-<trace from="J1.DM2" to="net.USB_DM" />
-<trace from="U1.pin2" to="net.USB_DM" />
-
 <differentialpair
   name="USB"
-  positiveConnection=".U1 > .pin3"
-  negativeConnection=".U1 > .pin2"
+  positiveConnection="U1.pin3"
+  negativeConnection="U1.pin2"
   contactPairs={[
-    { positive: "J1.DP1", negative: "J1.DM1" },
-    { positive: "J1.DP2", negative: "J1.DM2" },
+    { positive: "J1.A6", negative: "J1.A7" },
+    { positive: "J1.B6", negative: "J1.B7" },
   ]}
-  maxContactJoinLength="3mm"
+  maxShortingTraceLength="3.5mm"
   pcbTraceGap="0.22mm"
   maxLengthSkew="0.05mm"
 />
 ```
 
-- In this form each connection selects one remote pin. Each contact selector
-  resolves to one distinct port on the same connector instance. The two rows
-  are unordered. Swapping rows must preserve the result. Swapping only the
-  negative entries changes the electrical orientations.
-- Require exactly the two declared contacts and one remote terminal per
-  polarity, on two distinct nets in one routing scope and phase. Check any
-  known pin roles. Reject missing, shorted, conflicting or extra terminals
-  before routing. The declaration never creates electrical connections.
-- `maxContactJoinLength` bounds the **entire physical path between the two
-  same-polarity contact centers**, separately for each polarity. Require a
-  positive distance from the declaration or a component recommendation.
-  Reject a bound without contact information. Never assume 3 mm globally.
-- Without contact groups, retain existing two-terminal declarations, named
-  traces and ordered paths. Do not infer a group from terminal count, proximity
-  or DP/DM spelling. A bare three-terminal pin selection remains ambiguous.
+The declaration constrains existing wiring. The gap and skew are example
+values. These six traces use the existing wiring syntax.
 
-For example, report `USB D+ has an extra terminal TP1.pin1 outside J1.DP1,
-J1.DP2 and U1.pin3. Remove the tap or describe a separate supported path.`
+```tsx
+<trace from="J1.A6" to="net.USB_DP" />
+<trace from="J1.B6" to="net.USB_DP" />
+<trace from="U1.pin3" to="net.USB_DP" />
+<trace from="J1.A7" to="net.USB_DM" />
+<trace from="J1.B7" to="net.USB_DM" />
+<trace from="U1.pin2" to="net.USB_DM" />
+```
+
+- Require exactly two rows, each with a positive and a negative pin selector.
+  All four contacts belong to one connector instance. Each connection prop
+  selects one remote pin. Resolve all six pins in one routing scope and phase.
+- Swapping whole rows changes nothing. Swapping only A7 and B7 preserves
+  connectivity but checks the wrong orientations. Reject a mismatch with
+  known component data. For a custom connector the author supplies the mapping.
+- Require two distinct nets, each containing exactly its declared three pins.
+  Reject missing, shorted, conflicting or extra terminals before routing.
+- Supply `contactPairs` and `maxShortingTraceLength` together. The latter
+  is a positive upper bound on the routed centerline length between contact
+  pad centers, checked independently for each polarity. There is no default.
+- Omitting both preserves existing two-terminal declarations, named traces
+  and ordered paths. A bare three-terminal pin selection remains ambiguous.
+
+For example, report `USB D+ has an extra terminal TP1.pin1 outside J1.A6,
+J1.B6 and U1.pin3. Remove the tap or describe a separate supported path.`
 A failed resolution must stop before creating a partial router constraint.
 
 ## What the router must preserve
@@ -96,7 +101,7 @@ instead of silently rearranging them.
    [terminal-count check](https://github.com/tscircuit/core/blob/49afb83/lib/components/primitive-components/DifferentialPair_doInitialSourceDesignRuleChecks.ts#L118-L136).
    Keep all source trace IDs. Extend `source_bus.differential_pair` with
    contact tuples of source port IDs, remote positive and negative port IDs
-   and the join bound in mm. Retain polarity, gap, skew, uncoupled limit and
+   and the shorting trace limit in mm. Retain polarity, gap, skew, uncoupled limit and
    impedance target. A representative source trace cannot identify the run
    by itself. Live and serialized boards must yield identical constraints.
 2. **Simple Route JSON.** Carry the resolved tuples and remote endpoints as
@@ -142,28 +147,27 @@ distance. The negative join approaches DM2 from the other side.
 | DP1 / DM1 | 13.291 | 14.823 | **1.532** |
 | DP2 / DM2 | 12.084 | 12.084 | 0.000 |
 
-Both rows must satisfy `maxLengthSkew`. This fixture must **fail** at
+Both positions must satisfy `maxLengthSkew`. This fixture must **fail** at
 0.05 mm. It is a useful negative test even though connectivity passes.
 These numbers describe planar paths. They do not measure propagation delay.
 
 Check the requested edge gap on the coupled section. For each orientation,
 count all uncoupled lengths along each active path, including the local
 legs and escapes, against any `maxUncoupledLength`. The unused contact leg
-still participates in the join bound. Report actual impedance as unverified
+still participates in the shorting trace limit. Report actual impedance as unverified
 without suitable stackup analysis.
 
-## Component generation
+## One declaration for routing
 
-First support the explicit form above. Then let a built-in connector or
-datasheet describe the same contact tuples using component-local pin IDs
-and an external join requirement. Resolve them per instance after wiring.
-Generated component TSX need not know the remote component's name.
+Only `<differentialpair>` requests coupled routing. Component metadata can
+validate the contact mapping or help a generator write that same element.
+Pin attributes, net names and proximity never create routing constraints.
 
-When both nets have unique remote terminals, lower this metadata to the same
-pair as the explicit form. Merge equivalent declarations, let explicit board
-constraints override defaults and reject contradictory membership. Ignore
-unused power-only ports. Diagnose partial wiring. Preserve actual internal
-shorts separately. Never apply this rule to SuperSpeed lanes by analogy.
+Warn when an active interface with known differential roles lacks a matching
+declaration covering both polarities. Extra ordinary traces do not gain
+pair membership. Check the full terminal set separately. Ignore unused
+power-only ports and diagnose partial wiring. Keep internal shorts separate
+from PCB connections. Do not apply USB 2.0 contact rules to SuperSpeed lanes.
 
 ## Alternatives and scope
 
@@ -172,10 +176,11 @@ shorts separately. Never apply this rule to SuperSpeed lanes by analogy.
   intentional waypoints. A coupled-start index alone cannot express an
   interior junction.
 - **A public required flag on every trace** preserves adjacency but still
-  needs orientation metadata and a join bound. Derive the required edges
-  from the declaration first. A general graph API can follow independently.
-- **Automatic grouping alone** leaves custom footprints without a reliable
-  override. Explicit tuples and component metadata share one representation.
+  needs orientation metadata and a shorting trace limit. Derive required
+  edges from the declaration first. A general graph API can follow later.
+- **Separate positive and negative lists** make reviewers cross-reference
+  indices or keys to reconstruct each orientation. Named rows keep both
+  contacts together and make polarity explicit even for numbered pins.
 
 The first version covers one duplicated endpoint and one direct receiver.
 Arbitrary fanout, taps, two duplicated ends and matching across series parts
@@ -188,12 +193,13 @@ need separate rules. Preserve existing supported behavior outside this form.
    check the saved overlap example above. Use the same fixture with a
    synthetic symmetric graph as a positive measurement control.
 2. Land the props and Circuit JSON schemas, core resolution and capability
-   check. Test row permutation, renamed nets, duplicate instances, a stray
-   test point, missing contacts and a database-only round trip.
+   check. Test row permutation, a swapped negative contact, renamed
+   nets, duplicate instances, a stray test point, missing contacts and a
+   database-only round trip.
 3. Exercise the router on a feasible board without saved routes. Assert
    both joins, one paired run, both orientation skews and clearance after
    cleanup. Force a cheaper bypass, a blocked escape, a conflicting fixed
    route and a solver fallback. None may silently drop a required edge.
 4. Require identical measurements under segment splitting, reversal and
-   shared-segment deduplication. Only enable automatic component generation
-   after the end-to-end tests pass.
+   shared-segment deduplication. Test that names and metadata alone
+   never request coupled routing.
