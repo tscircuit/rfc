@@ -34,9 +34,9 @@ separate `modeling` file. The [Removed API](#removed-api) section lists the chan
 This is the target contract; the sibling implementation PRs still need the
 review fixes. See [Not implemented yet](#not-implemented-yet).
 
-Options follow tscircuit's no-enum convention: booleans or open strings.
-IBIS values always use the typical corner; die rails are ideal, package
-parasitics remain, and single-ended probes always use local chip ground.
+Options are booleans or open strings, except `ibisCorner`, which names one of the three fixed IBIS columns.
+IBIS values use the typical corner unless a block selects the minimum or
+maximum corner; die rails are ideal, package parasitics remain, and single-ended probes always use local chip ground.
 Receiver waveforms are recorded at the PCB pin unless `probeAtReceiverDie`
 records them at the receiver's die.
 
@@ -217,7 +217,54 @@ One block is one SI test: one coupled set of signals and one simulation run.
 | `bitRate` | `string \| number` | required | Default bit rate for signals. A number is in bit/s. |
 | `duration` | `string \| number` | see below | Simulated time. A number is in seconds. |
 | `allowUnroutedTraces` | `boolean` | `false` | Allows ideal connections for unrouted path segments. Otherwise every segment must be routed. |
+| `ibisCorner` | `"typical" \| "minimum" \| "maximum"` | `"typical"` | Which IBIS column every buffer uses. See [IBIS corner](#ibis-corner). |
 | `probeAtReceiverDie` | `boolean` | `false` | Records every receiver waveform at the receiver's die, behind its package, instead of at its PCB pin. See [Receiver die probes](#receiver-die-probes). |
+
+### IBIS corner
+
+IBIS files give every buffer value (I-V and V-t tables, ramp rates, die
+capacitance, `[Voltage Range]` and reference voltages) in three columns:
+`typ`, `min` and `max`. The `min` column is usually the slow, weak silicon at
+low supply and the `max` column the fast, strong silicon at high supply. A
+link that passes at `typ` can still fail on slow parts with low supply, or
+ring too much on fast parts, so sign-off runs all three.
+
+A block uses one column for every buffer: `ibisCorner="typical"` uses `typ`,
+`"minimum"` uses `min` and `"maximum"` uses `max`. The corner is a test
+choice, so the same board is run at all three corners with three blocks:
+
+```tsx
+<simulation.pcbtransientchannelsimulation name="WRITE_TYP" bitRate="1066Mbps">
+  {/* channels */}
+</simulation.pcbtransientchannelsimulation>
+<simulation.pcbtransientchannelsimulation name="WRITE_SLOW" bitRate="1066Mbps" ibisCorner="minimum">
+  {/* same channels */}
+</simulation.pcbtransientchannelsimulation>
+<simulation.pcbtransientchannelsimulation name="WRITE_FAST" bitRate="1066Mbps" ibisCorner="maximum">
+  {/* same channels */}
+</simulation.pcbtransientchannelsimulation>
+```
+
+A column the file leaves as `NA` uses that value's `typ` column, the usual
+reading of `NA` in IBIS. Copper does not depend on the corner, so an
+implementation may reuse one extraction for blocks that differ only in
+corner.
+
+Example: one byte lane of an eight-layer DDR3-1066 board, read at all three
+corners and measured at the controller's die. The supply is 1.425 V, 1.5 V
+and 1.575 V, and the thresholds move with it:
+
+| Corner | Eye beyond the 175 mV threshold | Setup (needs 150 ps) | Hold (needs 225 ps) | Strobe crossing (limit ±150 mV) |
+| --- | --- | --- | --- | --- |
+| `typical` | 153 mV | 222 ps | 424 ps | −99 to +99 mV |
+| `minimum` | 140 mV | 237 ps | 422 ps | −102 to +69 mV |
+| `maximum` | 122 mV | 175 ps | 415 ps | −51 to +180 mV |
+
+The typical run passes. The maximum corner, with the fastest buffers, takes
+47 ps of setup and moves the strobe crossing 30 mV past its limit, which a
+typical-only run does not show.
+
+![Read eyes of two data lanes at the minimum, typical and maximum IBIS corners](../assets/2026-11-08-pcb-transient-channel-simulation/ibis-corner/ibis-corner-read-eyes.png)
 
 ### Recording time
 
@@ -425,7 +472,7 @@ The test is computed from information that must be on the board:
 | Copper geometry | routed traces, vias and pours |
 | Dielectric and thickness | `fabricatorPreset` or an explicit stackup |
 | Via barrel copper thickness (when vias are present) | `pcb_stackup.plated_hole_copper_thickness`, emitted by `fabricatorPreset` or set by an explicit stackup |
-| Pin rails | selected IBIS model's `[Voltage Range]` and reference keywords at the typical corner |
+| Pin rails | selected IBIS model's `[Voltage Range]` and reference keywords at the block's IBIS corner |
 | Parts on the path without IBIS | a SPICE model on that component (ESD diodes, ferrites, connectors) |
 
 If any of these is missing, rendering fails with a specific error. It does
@@ -446,12 +493,20 @@ examples matches `SN74LVC1G04DBV` and `LVC1G04_DBV`: pins 2=A, 3=GND, 4=Y,
 
 Die supply and ground reference nodes are always ideal; package parasitics
 remain between die nodes and PCB pins. There is no `supply` prop. Each
-selected pin model sets its rails from `[Voltage Range]` at `typ`. Its `[Pullup
+selected pin model sets its rails from `[Voltage Range]` at the block's
+corner (`typ`, `min` or `max`). Its `[Pullup
 Reference]`, `[Pulldown Reference]`, `[POWER Clamp Reference]` and `[GND Clamp
 Reference]` override the corresponding reference voltages when present.
 Absent low references are 0 V; absent high references use `[Voltage Range]`.
-For `LVC1G04_OUT_33`, the typical supply is 3.3 V. Conflicting ideal voltages
-on a shared reference are an error. The examples need no voltage source.
+For `LVC1G04_OUT_33`, the supply is 3.3 V at `typ`, 3.0 V at `min` and 3.6 V
+at `max`.
+
+Models from different vendors often agree at `typ` but not at `min` or `max`.
+On the DDR3 board below, the DRAM model gives its 1.5 V supply 1.425 V at
+`min` and the controller model gives the same net 1.35 V. A `<voltagesource>`
+on a shared reference sets it, and the models' own voltages for that net are
+then ignored. Without one, models that disagree on a shared reference are an
+error. The examples need no voltage source.
 
 ## Numerical settings are not API
 
@@ -498,6 +553,7 @@ interface SimulationSignalIntegrity {
   bit_rate_bps: number
   duration_s?: number
   allow_unrouted_traces: boolean
+  ibis_corner?: "typical" | "minimum" | "maximum"
   probe_at_receiver_die?: boolean
 }
 
@@ -648,7 +704,7 @@ public Circuit JSON.
 | No stackup | `<simulation.pcbtransientchannelsimulation> needs a stackup: set fabricatorPreset or define one.` |
 | Unmodelled part on the path | `.D5 is on signal "DATA" and has no SPICE or IBIS model.` |
 | Placed model cannot be lowered | `.D5: placed SPICE model is unsupported; it cannot be discarded.` |
-| Conflicting ideal reference voltages | `.U1: shared reference VCC has incompatible typical IBIS voltages.` |
+| Models disagree on a shared reference and no `<voltagesource>` sets it | `Net VCC: .U1 needs 1.35 V and .U2 needs 1.425 V at the minimum IBIS corner; add a <voltagesource> to set it.` |
 | Two or more blocks and one has no `name` | `This board has 3 <simulation.pcbtransientchannelsimulation> blocks; give each a name.` |
 | `driverDisabled` without a disable state on every driver leg | `Signal "DATA": .TX > .Y model LVC1G04_OUT_33 has no disabled state.` |
 | Disabled victim has no unique idle voltage | `Signal "BUS": floating disabled victim has no undisturbed idle operating point.` |
@@ -678,7 +734,7 @@ are not deprecated aliases.
 | `driver` / `receiver` | `driverRef` / `receiverRef` |
 | `<analog.eyediagram>` (for SI) | not needed; derive from waveforms |
 | `modeling.ddrAssessments` | removed; DDR assessment is outside this RFC |
-| `supply` | selected IBIS model rails at the typical corner |
+| `supply` | selected IBIS model rails at the block's IBIS corner |
 | hand-appended `pcb_stackup` | `fabricatorPreset` or a board stackup |
 | `simulation.config.ts` / `modeling` export | nothing |
 
@@ -687,7 +743,8 @@ rewritten using the levels above.
 
 `<ibismodel>` becomes `<simulation.ibismodel>`, beside the other simulation
 elements. The old `<ibismodel>` name and its `modelValueCorner` prop are
-removed; IBIS values always use the typical corner.
+removed. The corner is a test choice, not a model choice: it is set on the
+block, so the same board can be run at all three corners.
 
 Its `includePackageParasitics` prop is also removed. The package R, L and C
 from the IBIS `[Package]`, `[Pin]` and package model sections are always
@@ -801,6 +858,14 @@ They are updated separately.
   a bit pattern in the time domain. Almost no prop or output is shared, so
   they share selector-resolution code, not the element.
 
+- **Two booleans, `useMinimumIbisCorner` and `useMaximumIbisCorner`.**
+  Rejected: setting both is a state the API allows but cannot mean anything.
+  The corner is one of three fixed IBIS columns, not a status, and the
+  original version of this RFC already used `corner="typical"`; the `ibis`
+  prefix says which corner it is.
+- **A corner per IBIS model** (the old `modelValueCorner`). Rejected: mixing
+  a slow driver with a fast receiver in one block is a different experiment
+  from a corner run, and it can disagree across models that share a rail.
 - **Always probing receivers at the die.** Rejected: JEDEC states DRAM input
   levels at the DRAM's balls, so write tests must keep probing pins, and the
   pipeline cannot tell a DRAM from a controller.
