@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="414" viewBox="0 0 920 414" font-family="system-ui, sans-serif" fill="#1b3046">
+  <title>USB 2.0 contact joins and paired run on one layer</title>
+  <desc>DM1 joins DM2 around the left of DP1. DP1 joins DP2 around the right of DM1. DM2 and DP2 lead to U1 pins 2 and 3.</desc>
+  <rect width="920" height="414" rx="12" fill="#f4f7fa"/>
+  <defs>
+    <g id="copper" stroke-width=".18" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <g stroke="#007461">
+        <path d="M-5.826 .75 H-6.592 L-6.842 .5 V0 L-6.592 -.25 H-5.826"/>
+        <path d="M-5.826 .75 H-4.64 L-4.09 .2 H4.4 L4.835 .635 H5.85"/>
+        <path stroke-width=".30" stroke-linecap="butt" d="M-6.476 .75 h1.3 M-6.476 -.25 h1.3"/>
+      </g>
+      <g stroke="#3158c7">
+        <path d="M-5.826 -.75 H-5.06 L-4.81 -.5 V0 L-5.06 .25 H-5.826"/>
+        <path d="M-5.826 -.75 H-4.64 L-4.09 -.2 H4.4 L4.835 -.635 H5.85"/>
+        <path stroke-width=".30" stroke-linecap="butt" d="M-6.476 .25 h1.3 M-6.476 -.75 h1.3"/>
+      </g>
+    </g>
+    <clipPath id="detail"><rect x="26" y="183" width="443" height="218"/></clipPath>
+  </defs>
+  <g font-size="17" font-weight="600">
+    <text x="30" y="32">J1 · USB-C</text><text x="454" y="32" text-anchor="middle">Paired run</text><text x="784" y="32">U1 · SOIC-8</text>
+  </g>
+  <use href="#copper" transform="translate(439 93) scale(57 -57)"/>
+  <g font-size="16">
+    <rect x="744" y="39.7" width="57" height="34.2" fill="#007461"/>
+    <rect x="744" y="112.1" width="57" height="34.2" fill="#3158c7"/>
+    <text x="815" y="63">2 · D−</text><text x="815" y="135">3 · D+</text>
+    <path d="M28 164 H892" stroke="#c8d1db"/>
+  </g>
+  <g clip-path="url(#detail)"><use href="#copper" transform="translate(829 288) scale(112 -112)"/></g>
+  <g font-size="16" text-anchor="middle" fill="white" font-weight="600">
+    <text x="176" y="210">DM2</text><text x="176" y="266">DP1</text>
+    <text x="176" y="322">DM1</text><text x="176" y="378">DP2</text>
+  </g>
+  <g font-size="18">
+    <text x="510" y="213" font-weight="600">Connector detail</text>
+    <text x="510" y="248" fill="#007461">D−   DM1 → DM2 → U1.2</text>
+    <text x="510" y="279" fill="#3158c7">D+   DP1 → DP2 → U1.3</text>
+    <text x="510" y="329" font-size="16">Both local joins stay on the top layer.</text>
+    <text x="510" y="355" font-size="16">Only the two outgoing traces run together.</text>
+  </g>
+</svg>
