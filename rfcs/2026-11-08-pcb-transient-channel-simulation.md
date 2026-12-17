@@ -37,6 +37,8 @@ review fixes. See [Not implemented yet](#not-implemented-yet).
 Options follow tscircuit's no-enum convention: booleans or open strings.
 IBIS values always use the typical corner; die rails are ideal, package
 parasitics remain, and single-ended probes always use local chip ground.
+Receiver waveforms are recorded at the PCB pin unless `probeAtReceiverDie`
+records them at the receiver's die.
 
 ## Motivation
 
@@ -215,6 +217,7 @@ One block is one SI test: one coupled set of signals and one simulation run.
 | `bitRate` | `string \| number` | required | Default bit rate for signals. A number is in bit/s. |
 | `duration` | `string \| number` | see below | Simulated time. A number is in seconds. |
 | `allowUnroutedTraces` | `boolean` | `false` | Allows ideal connections for unrouted path segments. Otherwise every segment must be routed. |
+| `probeAtReceiverDie` | `boolean` | `false` | Records every receiver waveform at the receiver's die, behind its package, instead of at its PCB pin. See [Receiver die probes](#receiver-die-probes). |
 
 ### Recording time
 
@@ -371,6 +374,47 @@ Single-ended probes always measure each driver or receiver pin against its
 own chip's PCB ground pin. This matches a scope probe with a short ground
 lead. Differential waveforms record `P − N`.
 
+### Receiver die probes
+
+A receiver decides at its die, the silicon inside the package, after the
+signal has passed through the package's bond wires and balls. The PCB pin sits outside the package, so it also shows reflections
+from the package inductance and capacitance that never reach the input
+buffer. JEDEC states DRAM input levels at the DRAM's balls, so a write test
+probes pins. A controller receiving a read decides at its die, so a read test
+needs the waveform there.
+
+With `probeAtReceiverDie={true}`, each receiver waveform is recorded at the
+selected IBIS model's die pad: the node between the package R, L and C and
+the buffer. Single-ended waveforms measure against the die ground reference,
+which is ideal, so they are die-pad voltages. Differential waveforms record
+die `P − N`. A quiet signal's near-end waveform stays at its driver pin.
+When the IBIS model has no package values, the die and the pin are the same
+node and the waveform does not change.
+
+The prop is on the block, not the channel, because a block is one direction
+of one test: a read block's receivers are all controller pins and a write
+block's are all DRAM pins. To compare both views, run the same block twice,
+once with each setting.
+
+Example: on an eight-layer DDR3-1066 board, the DRAM drives one byte lane
+into a controller model whose package has about 5 nH per pin. At the
+controller's pins the data eye clears the 175 mV AC threshold by 21 mV and the
+strobe crosses 247 mV off centre, which reads as a failure. At its die, in the
+same simulation, the eye clears by 153 mV and the strobe crosses within
+99 mV of centre.
+
+![Read eyes of two data lanes at the controller's pins (top) and at its die (bottom), same simulation](../assets/2026-11-08-pcb-transient-channel-simulation/receiver-die-probes/pin-vs-die-read-eyes.png)
+
+```tsx
+<simulation.pcbtransientchannelsimulation name="READ" bitRate="1066Mbps" probeAtReceiverDie>
+  <simulation.pcbchannel
+    name="DQ0"
+    driverRef={{ pin: ".DRAM > .DQL0", model: "DATA_40" }}
+    receiverRef={{ pin: ".CPU > .DDR_D0", model: "Model_477" }}
+  />
+</simulation.pcbtransientchannelsimulation>
+```
+
 ## Board requirements
 
 The test is computed from information that must be on the board:
@@ -435,7 +479,8 @@ Each block produces voltage-vs-time waveforms:
 | quiet (constant literal pattern or disabled driver) | one near-end waveform at the driver and one far-end waveform at each receiver, each with its undisturbed idle voltage |
 
 Differential endpoints emit P−N only; separate P and N waveforms are not
-kept. Extracted RLGC records are retained as solver output, not measurements.
+kept. With `probeAtReceiverDie`, far-end waveforms are die voltages; near-end
+waveforms are always pin voltages. Extracted RLGC records are retained as solver output, not measurements.
 The block also reports its final recording duration.
 
 Downstream tools can derive measurements from these waveform records or
@@ -453,6 +498,7 @@ interface SimulationSignalIntegrity {
   bit_rate_bps: number
   duration_s?: number
   allow_unrouted_traces: boolean
+  probe_at_receiver_die?: boolean
 }
 
 interface SimulationSignal {
@@ -754,6 +800,16 @@ They are updated separately.
   current and solves the return-current field; this applies IBIS buffers and
   a bit pattern in the time domain. Almost no prop or output is shared, so
   they share selector-resolution code, not the element.
+
+- **Always probing receivers at the die.** Rejected: JEDEC states DRAM input
+  levels at the DRAM's balls, so write tests must keep probing pins, and the
+  pipeline cannot tell a DRAM from a controller.
+- **Probe location per channel** (`<simulation.pcbchannel probeDie>`).
+  Rejected: every receiver in a block is on the same side of the link, so a
+  per-channel switch only adds a way to mix pin and die waveforms in one eye.
+- **Recording both the pin and the die waveform.** Rejected: it doubles every
+  receiver's waveform records and needs a new field to tell them apart. Two
+  blocks give both views with the existing records.
 
 ## Open questions
 
