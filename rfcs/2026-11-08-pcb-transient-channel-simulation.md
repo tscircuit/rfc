@@ -37,6 +37,8 @@ review fixes. See [Not implemented yet](#not-implemented-yet).
 Options are booleans or open strings, except `ibisCorner`, which names one of the three fixed IBIS columns.
 IBIS values use the typical corner unless a block selects the minimum or
 maximum corner; die rails are ideal, package parasitics remain, and single-ended probes always use local chip ground.
+Receiver waveforms are recorded at the PCB pin unless `probeAtReceiverDie`
+records them at the receiver's die.
 
 ## Motivation
 
@@ -216,6 +218,7 @@ One block is one SI test: one coupled set of signals and one simulation run.
 | `duration` | `string \| number` | see below | Simulated time. A number is in seconds. |
 | `allowUnroutedTraces` | `boolean` | `false` | Allows ideal connections for unrouted path segments. Otherwise every segment must be routed. |
 | `ibisCorner` | `"typical" \| "minimum" \| "maximum"` | `"typical"` | Which IBIS column every buffer uses. See [IBIS corner](#ibis-corner). |
+| `probeAtReceiverDie` | `boolean` | `false` | Records every receiver waveform at the receiver's die, behind its package, instead of at its PCB pin. See [Receiver die probes](#receiver-die-probes). |
 
 ### IBIS corner
 
@@ -382,7 +385,11 @@ Build an electrical graph from routed segments, vias, physical junctions
 and component terminals. Source-trace record grouping does not define its
 shape. One three-terminal trace and equivalent split traces have the same
 topology. Multi-drop and branches are allowed by the contract, including
-shared driver nodes; branched routed graphs are not implemented yet.
+shared driver nodes. Branches are implemented when each branch is its own
+routed trace between two ports and the branches meet at a pad. A routed
+trace with more than two ends, a routed port-to-net trace and a junction
+partway along a trace are not implemented yet. Routed copper that closes a
+loop is an error.
 
 Use the placed SPICE model of any part on the path, including a passive with
 an explicit model. Preserve its terminals and subcircuit during lowering;
@@ -413,6 +420,47 @@ each with its undisturbed idle voltage so noise can be derived by subtraction.
 Single-ended probes always measure each driver or receiver pin against its
 own chip's PCB ground pin. This matches a scope probe with a short ground
 lead. Differential waveforms record `P − N`.
+
+### Receiver die probes
+
+A receiver decides at its die, the silicon inside the package, after the
+signal has passed through the package's bond wires and balls. The PCB pin sits outside the package, so it also shows reflections
+from the package inductance and capacitance that never reach the input
+buffer. JEDEC states DRAM input levels at the DRAM's balls, so a write test
+probes pins. A controller receiving a read decides at its die, so a read test
+needs the waveform there.
+
+With `probeAtReceiverDie={true}`, each receiver waveform is recorded at the
+selected IBIS model's die pad: the node between the package R, L and C and
+the buffer. Single-ended waveforms measure against the die ground reference,
+which is ideal, so they are die-pad voltages. Differential waveforms record
+die `P − N`. A quiet signal's near-end waveform stays at its driver pin.
+When the IBIS model has no package values, the die and the pin are the same
+node and the waveform does not change.
+
+The prop is on the block, not the channel, because a block is one direction
+of one test: a read block's receivers are all controller pins and a write
+block's are all DRAM pins. To compare both views, run the same block twice,
+once with each setting.
+
+Example: on an eight-layer DDR3-1066 board, the DRAM drives one byte lane
+into a controller model whose package has about 5 nH per pin. At the
+controller's pins the data eye clears the 175 mV AC threshold by 21 mV and the
+strobe crosses 247 mV off centre, which reads as a failure. At its die, in the
+same simulation, the eye clears by 153 mV and the strobe crosses within
+99 mV of centre.
+
+![Read eyes of two data lanes at the controller's pins (top) and at its die (bottom), same simulation](../assets/2026-11-08-pcb-transient-channel-simulation/receiver-die-probes/pin-vs-die-read-eyes.png)
+
+```tsx
+<simulation.pcbtransientchannelsimulation name="READ" bitRate="1066Mbps" probeAtReceiverDie>
+  <simulation.pcbchannel
+    name="DQ0"
+    driverRef={{ pin: ".DRAM > .DQL0", model: "DATA_40" }}
+    receiverRef={{ pin: ".CPU > .DDR_D0", model: "Model_477" }}
+  />
+</simulation.pcbtransientchannelsimulation>
+```
 
 ## Board requirements
 
@@ -486,7 +534,8 @@ Each block produces voltage-vs-time waveforms:
 | quiet (constant literal pattern or disabled driver) | one near-end waveform at the driver and one far-end waveform at each receiver, each with its undisturbed idle voltage |
 
 Differential endpoints emit P−N only; separate P and N waveforms are not
-kept. Extracted RLGC records are retained as solver output, not measurements.
+kept. With `probeAtReceiverDie`, far-end waveforms are die voltages; near-end
+waveforms are always pin voltages. Extracted RLGC records are retained as solver output, not measurements.
 The block also reports its final recording duration.
 
 Downstream tools can derive measurements from these waveform records or
@@ -505,6 +554,7 @@ interface SimulationSignalIntegrity {
   duration_s?: number
   allow_unrouted_traces: boolean
   ibis_corner?: "typical" | "minimum" | "maximum"
+  probe_at_receiver_die?: boolean
 }
 
 interface SimulationSignal {
@@ -660,7 +710,8 @@ public Circuit JSON.
 | Disabled victim has no unique idle voltage | `Signal "BUS": floating disabled victim has no undisturbed idle operating point.` |
 | Invalid explicit duration | `duration must be finite and greater than zero.` |
 | Coupled `[Package Model]` | `.CPU: coupled [Package Model] not implemented yet; scalar fallback is forbidden.` |
-| Branched routed graph | `Signal "BUS": branched routed graphs are not implemented yet.` |
+| Routed trace that does not join exactly two ports | `Signal "BUS": a routed trace must join exactly two ports; route each branch as its own trace.` |
+| Routed copper loop | `Signal "BUS" from TX.Y: routed copper forms a loop.` |
 
 ## Removed API
 
@@ -773,7 +824,7 @@ shared with the CLI.
 | Feature | Current boundary |
 | --- | --- |
 | Coupled `[Package Model]` | error; blocks the AM335x DDR3 write example; scalar package R/L/C is supported |
-| Branched routed graphs, including routed multi-drop | error until graph extraction supports shared junctions, regardless of source-trace grouping |
+| Routed branches other than two-port traces that meet at a pad: traces with more than two ends, port-to-net traces, junctions partway along a trace | error until graph extraction supports these junctions |
 | Native DDR device validation | outside this waveform-only API; no DDR/JEDEC validation |
 
 The sibling PRs still need the waveform-only output, duration provenance,
@@ -815,6 +866,15 @@ They are updated separately.
 - **A corner per IBIS model** (the old `modelValueCorner`). Rejected: mixing
   a slow driver with a fast receiver in one block is a different experiment
   from a corner run, and it can disagree across models that share a rail.
+- **Always probing receivers at the die.** Rejected: JEDEC states DRAM input
+  levels at the DRAM's balls, so write tests must keep probing pins, and the
+  pipeline cannot tell a DRAM from a controller.
+- **Probe location per channel** (`<simulation.pcbchannel probeDie>`).
+  Rejected: every receiver in a block is on the same side of the link, so a
+  per-channel switch only adds a way to mix pin and die waveforms in one eye.
+- **Recording both the pin and the die waveform.** Rejected: it doubles every
+  receiver's waveform records and needs a new field to tell them apart. Two
+  blocks give both views with the existing records.
 
 ## Open questions
 
