@@ -215,7 +215,7 @@ One block is one SI test: one coupled set of signals and one simulation run.
 | --- | --- | --- | --- |
 | `name` | `string` | optional | Names the test in results. Required only when a board has more than one block. |
 | `bitRate` | `string \| number` | required | Default bit rate for signals. A number is in bit/s. |
-| `duration` | `string \| number` | see below | Simulated time. A number is in seconds. |
+| `duration` | `string \| number` | see below | Simulated time. A number is in milliseconds. |
 | `allowUnroutedTraces` | `boolean` | `false` | Allows ideal connections for unrouted path segments. Otherwise every segment must be routed. |
 | `ibisCorner` | `"typical" \| "minimum" \| "maximum"` | `"typical"` | Which IBIS column every buffer uses. See [IBIS corner](#ibis-corner). |
 | `probeAtReceiverDie` | `boolean` | `false` | Records every receiver waveform at the receiver's die, behind its package, instead of at its PCB pin. See [Receiver die probes](#receiver-die-probes). |
@@ -280,10 +280,10 @@ capture, not a guarantee of electrical settling or a complete pattern cycle.
 Quiet-only blocks record `32 * max(UI_i)`. Recording starts at zero.
 Use explicit `duration` for a longer capture.
 
-Absent `duration` leaves source `duration_s` absent. Core never fills in an
-automatic value. Present `duration_s` is a finite, positive explicit bound;
+Absent `duration` leaves source `duration_ms` absent. Core never fills in an
+automatic value. Present `duration_ms` is a finite, positive explicit bound;
 the pipeline must never extend it. The final recording duration is reported as
-`result.blocks[].duration_s`; source records retain the user's choice.
+`result.blocks[].duration_ms`; source records retain the user's choice.
 
 ### Unlisted copper
 
@@ -320,7 +320,7 @@ may name the same pins.
 | `bitRate` | `string \| number` | block `bitRate` | Overrides the block bit rate for this signal. |
 | `pattern` | `string` | `"prbs7"` | Open string: `prbs7`, `prbs15`, `prbs31`, `clock`, or a literal bit string such as `"0011010"`, repeated. Constant literals such as `"0"` and `"1"` are quiet. |
 | `seed` | `number` | spaced PRBS phases | Integer `1..2^n-1` for `prbsN`. See below. |
-| `offset` | `string \| number` | `"0UI"` | Nonnegative start time of bit 0. Numbers are seconds; strings accept time units or UI at this channel's bit rate. |
+| `offset` | `string \| number` | `"0UI"` | Nonnegative start time of bit 0. Numbers are milliseconds; strings accept time units or UI at this channel's bit rate. |
 | `driverDisabled` | `boolean` | `false` | When true, holds the driver disabled (high impedance), taking precedence over `pattern`. Counts as quiet. |
 
 ### PRBS seeds
@@ -551,7 +551,7 @@ interface SimulationSignalIntegrity {
   simulation_signal_integrity_id: string
   name?: string
   bit_rate_bps: number
-  duration_s?: number
+  duration_ms?: number
   allow_unrouted_traces: boolean
   ibis_corner?: "typical" | "minimum" | "maximum"
   probe_at_receiver_die?: boolean
@@ -567,7 +567,7 @@ interface SimulationSignal {
   bit_rate_bps: number
   pattern: string
   seed?: number
-  offset_s: number
+  offset_ms: number
   driver_disabled?: boolean
 }
 
@@ -600,7 +600,7 @@ interface SimulationSignalWaveform {
   simulation_signal_waveform_id: string
   simulation_signal_id: string
   source_port_id: string
-  timestamps_s: number[]
+  timestamps_ms: number[]
   voltage_levels: number[]
   idle_voltage_v?: number
 }
@@ -621,8 +621,8 @@ interface SimulationSignalIntegrityRlgc {
 ```
 
 Waveforms use parallel, nonempty arrays of equal length: strictly increasing
-recording times in seconds and voltages in volts. Every numeric result must
-be finite. Waveforms span `0..result.blocks[].duration_s`.
+recording times in milliseconds and voltages in volts. Every numeric result
+must be finite. Waveforms span `0..result.blocks[].duration_ms`.
 CSV exports preserve signal and port identities, time and voltage samples,
 and quiet idle voltages.
 
@@ -769,7 +769,7 @@ pair. General transient simulation with `<voltageprobe>` is unchanged.
    `simulation.pcbchannel` and `simulation.ibismodel` to the `simulation`
    namespace (`core/lib/namespaced-elements/simulation.ts`).
    At render they resolve selectors, compute topology, check the
-   diagnostics, and emit source records. Omit automatic `duration_s`.
+   diagnostics, and emit source records. Omit automatic `duration_ms`.
 4. **signal-integrity-pipeline:** Circuit JSON is the only electrical input.
    Model bytes and native solver execution are IO dependencies, not a second
    modeling configuration. Group and run blocks independently, preserve placed
@@ -791,7 +791,7 @@ import type { PipelineResult, RunSolver } from "@tscircuit/signal-integrity-pipe
 interface PipelineBlockResult {
   simulation_signal_integrity_id: string
   name?: string
-  duration_s: number
+  duration_ms: number
   results: (SimulationSignalWaveform | SimulationSignalIntegrityRlgc)[]
   limitations: string[]
 }
@@ -815,7 +815,7 @@ The CLI calls `runPipeline({ circuitJson, ibisSources, runSolver })` and reads
 `result.simulationResultCircuitJson`, **not** the result object as an array.
 That array retains input records and replaces prior SI result records with
 validated results. `result.blocks` is `PipelineBlockResult[]`, holding each
-block's ID, name, final `duration_s`, waveform/RLGC results and limitations.
+block's ID, name, final `duration_ms`, waveform/RLGC results and limitations.
 `result.files` maps artifact paths to text. These are exported pipeline types,
 shared with the CLI.
 
