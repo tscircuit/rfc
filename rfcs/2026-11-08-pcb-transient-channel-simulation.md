@@ -474,6 +474,7 @@ The test is computed from information that must be on the board:
 | Via barrel copper thickness (when vias are present) | `pcb_stackup.plated_hole_copper_thickness`, emitted by `fabricatorPreset` or set by an explicit stackup |
 | Pin rails | selected IBIS model's `[Voltage Range]` and reference keywords at the block's IBIS corner |
 | Parts on the path without IBIS | a SPICE model on that component (ESD diodes, ferrites, connectors) |
+| Return paths between planes of different nets | `<capacitor>` parts between those nets; see [Return paths between reference planes](#return-paths-between-reference-planes) |
 
 If any of these is missing, rendering fails with a specific error. It does
 not fall back to guessed values.
@@ -507,6 +508,64 @@ On the DDR3 board below, the DRAM model gives its 1.5 V supply 1.425 V at
 on a shared reference sets it, and the models' own voltages for that net are
 then ignored. Without one, models that disagree on a shared reference are an
 error. The examples need no voltage source.
+
+### Return paths between reference planes
+
+A signal's return current flows on the planes next to it. When a via moves
+the signal between layers whose nearest planes are on different nets, for
+example from a VCC plane to a ground plane, the return current has to cross
+between those planes. Ground stitching vias carry it between two ground
+planes. Between a power plane and a ground plane it crosses through the
+decoupling capacitors connected between those two nets.
+
+For such a via the return path is built from the board:
+
+- the plane region between the signal via and each decoupling capacitor's
+  vias, solved like the region between a signal via and its ground stitches;
+- each capacitor's mounting: its pads, the copper from the pads to their
+  vias, and those via barrels;
+- the capacitor itself: its placed SPICE model, or an ideal capacitor of its
+  `capacitance`;
+- ground stitches, when the capacitor's ground terminal reaches a different
+  ground plane than the one the signal moves to.
+
+A decoupling capacitor here is a `<capacitor>` with one terminal on each of
+the two plane nets, inside the block's copper scope. Several capacitors
+share the return current according to their impedance.
+
+The supply stays ideal. The voltage regulator, the plane pair's own
+capacitance and its resonances are not modelled. Leaving out the plane
+capacitance makes the return path's impedance higher than on the board.
+
+On this four-layer board, ground is on inner1 and VCC on inner2. The line
+leaves the driver on top, runs on the bottom layer over the VCC plane and
+comes back to the top beside the receiver. C1 and C2 carry its return
+between the two planes at each via:
+
+```tsx
+<board width={80} height={20} layers={4} fabricatorPreset="jlcpcb_standard">
+  <trace
+    from=".TX > .Y"
+    to=".RX > .A"
+    pcbPath={[
+      ".TX > .Y",
+      { x: 2, y: 0, via: true, fromLayer: "top", toLayer: "bottom" },
+      { x: 32, y: 0 },
+      { x: 62, y: 0, via: true, fromLayer: "bottom", toLayer: "top" },
+      ".RX > .A",
+    ]}
+  />
+  <capacitor name="C1" capacitance="100nF" footprint="0402" pcbX={-30} pcbY={1}
+    connections={{ pin1: "net.VCC", pin2: "net.GND" }} />
+  <capacitor name="C2" capacitance="100nF" footprint="0402" pcbX={30} pcbY={1}
+    connections={{ pin1: "net.VCC", pin2: "net.GND" }} />
+  <copperpour connectsTo="net.GND" layer="inner1" />
+  <copperpour connectsTo="net.VCC" layer="inner2" />
+</board>
+```
+
+Each capacitor pad has a via to its plane. The drivers, receivers and
+simulation block are as in Level 1.
 
 ## Numerical settings are not API
 
@@ -712,6 +771,7 @@ public Circuit JSON.
 | Coupled `[Package Model]` | `.CPU: coupled [Package Model] not implemented yet; scalar fallback is forbidden.` |
 | Routed trace that does not join exactly two ports | `Signal "BUS": a routed trace must join exactly two ports; route each branch as its own trace.` |
 | Routed copper loop | `Signal "BUS" from TX.Y: routed copper forms a loop.` |
+| A via moves the return between a power and a ground plane with no capacitor between those nets in the copper scope | `Signal "DATA": the via at (-30, 0) moves its return from VCC to GND, and no capacitor connects VCC and GND near it.` |
 
 ## Removed API
 
@@ -826,6 +886,7 @@ shared with the CLI.
 | Coupled `[Package Model]` | error; blocks the AM335x DDR3 write example; scalar package R/L/C is supported |
 | Routed branches other than two-port traces that meet at a pad: traces with more than two ends, port-to-net traces, junctions partway along a trace | error until graph extraction supports these junctions |
 | Native DDR device validation | outside this waveform-only API; no DDR/JEDEC validation |
+| [Return paths between reference planes](#return-paths-between-reference-planes) of a power and a ground net | error naming the via until the via return model includes capacitor branches |
 
 The sibling PRs still need the waveform-only output, duration provenance,
 RLGC basis, placed-model preservation, pin-state and CLI boundary fixes.
@@ -882,3 +943,6 @@ They are updated separately.
    all-switching and crosstalk runs of Level 3 can be written as one block?
 2. Should jitter (random and deterministic) on the driver be a `<simulation.pcbchannel>`
    prop in this RFC or in a follow-up?
+3. Should a decoupling capacitor on a return path between planes need a
+   SPICE model? An ideal capacitor leaves out the part's own series
+   inductance, which the copper does not show.
